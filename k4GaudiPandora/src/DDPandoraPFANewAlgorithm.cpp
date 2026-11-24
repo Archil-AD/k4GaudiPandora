@@ -180,20 +180,21 @@ StatusCode DDPandoraPFANewAlgorithm::initialize() {
 }
 
 std::tuple<edm4hep::ClusterCollection, edm4hep::ReconstructedParticleCollection, edm4hep::VertexCollection>
-DDPandoraPFANewAlgorithm::operator()(const std::vector<const edm4hep::MCParticleCollection*>& MCParticleCollections,
-                                     const std::vector<const edm4hep::VertexCollection*>& kinkCollections,
-                                     const std::vector<const edm4hep::VertexCollection*>& prongCollections,
-                                     const std::vector<const edm4hep::VertexCollection*>& splitCollections,
-                                     const std::vector<const edm4hep::VertexCollection*>& v0Collections,
-                                     const std::vector<const edm4hep::TrackCollection*>& trackCollections,
-                                     const std::vector<const edm4hep::TrackerHitSimTrackerHitLinkCollection*>&,
-                                     const std::vector<const edm4hep::CalorimeterHitCollection*>& eCalCollections,
-                                     const std::vector<const edm4hep::CalorimeterHitCollection*>& hCalCollections,
-                                     const std::vector<const edm4hep::CalorimeterHitCollection*>& mCalCollections,
-                                     const std::vector<const edm4hep::CalorimeterHitCollection*>& lCalCollections,
-                                     const std::vector<const edm4hep::CalorimeterHitCollection*>& lhCalCollections,
-                                     const std::vector<const edm4hep::CaloHitSimCaloHitLinkCollection*>&,
-                                     const std::vector<const edm4hep::ClusterCollection*>& clusterCollections) const {
+DDPandoraPFANewAlgorithm::operator()(
+    const std::vector<const edm4hep::MCParticleCollection*>& MCParticleCollections,
+    const std::vector<const edm4hep::VertexCollection*>& kinkCollections,
+    const std::vector<const edm4hep::VertexCollection*>& prongCollections,
+    const std::vector<const edm4hep::VertexCollection*>& splitCollections,
+    const std::vector<const edm4hep::VertexCollection*>& v0Collections,
+    const std::vector<const edm4hep::TrackCollection*>& trackCollections,
+    const std::vector<const edm4hep::TrackMCParticleLinkCollection*>& trackLinkCollections,
+    const std::vector<const edm4hep::CalorimeterHitCollection*>& eCalCollections,
+    const std::vector<const edm4hep::CalorimeterHitCollection*>& hCalCollections,
+    const std::vector<const edm4hep::CalorimeterHitCollection*>& mCalCollections,
+    const std::vector<const edm4hep::CalorimeterHitCollection*>& lCalCollections,
+    const std::vector<const edm4hep::CalorimeterHitCollection*>& lhCalCollections,
+    const std::vector<const edm4hep::CaloHitSimCaloHitLinkCollection*>& caloLinkCollections,
+    const std::vector<const edm4hep::ClusterCollection*>& clusterCollections) const {
   try {
     // Clear the track creator's per-event bookkeeping when this event goes out
     // of scope, on the normal and the exception paths alike. It has to happen
@@ -221,9 +222,10 @@ DDPandoraPFANewAlgorithm::operator()(const std::vector<const edm4hep::MCParticle
     }
     PANDORA_THROW_RESULT_IF(pandora::STATUS_CODE_SUCCESS, !=, m_pTrackCreator->CreateTracks(tracksVector))
 
-    // PANDORA_THROW_RESULT_IF(pandora::STATUS_CODE_SUCCESS, !=,
-    //                         m_pDDMCParticleCreator->CreateTrackToMCParticleRelationships(
-    //                             trackerHitLinkCollections, m_pTrackCreator->GetTrackVector(), trackCollections))
+    // Use tracksVector (not the track creator's copies): pandora knows each track by its address in this vector
+    PANDORA_THROW_RESULT_IF(
+        pandora::STATUS_CODE_SUCCESS, !=,
+        m_pDDMCParticleCreator->CreateTrackToMCParticleRelationships(trackLinkCollections, tracksVector))
 
     std::vector<CollectionDescriptor> eCalHitCollections;
     std::map<std::string, std::vector<edm4hep::CalorimeterHit>> eCalHitCollectionsMap;
@@ -312,10 +314,22 @@ DDPandoraPFANewAlgorithm::operator()(const std::vector<const edm4hep::MCParticle
       m_extClusterHolder->setExternalClusters(externalClustersPtr.get());
     }
 
-    // PANDORA_THROW_RESULT_IF(pandora::STATUS_CODE_SUCCESS, !=,
-    //                         m_pDDMCParticleCreator->CreateCaloHitToMCParticleRelationships(
-    //                             caloLinkCollections, m_pCaloHitCreator->GetCalorimeterHitVector(), eCalCollections,
-    //                             hCalCollections, mCalCollections, lCalCollections, lhCalCollections))
+    // Pandora knows each calo hit by its address in the vectors handed to the calo hit creator above
+    std::vector<const edm4hep::CalorimeterHit*> caloHitPtrs;
+    for (const auto* hitCollectionsMap : {&eCalHitCollectionsMap, &hCalHitCollectionsMap, &mCalHitCollectionsMap}) {
+      for (const auto& [collectionName, hits] : *hitCollectionsMap) {
+        for (const auto& hit : hits)
+          caloHitPtrs.push_back(&hit);
+      }
+    }
+    for (const auto* hits : {&lCalHitCollectionsVector, &lhCalHitCollectionsVector}) {
+      for (const auto& hit : *hits)
+        caloHitPtrs.push_back(&hit);
+    }
+
+    PANDORA_THROW_RESULT_IF(
+        pandora::STATUS_CODE_SUCCESS, !=,
+        m_pDDMCParticleCreator->CreateCaloHitToMCParticleRelationships(caloLinkCollections, caloHitPtrs))
 
     PANDORA_THROW_RESULT_IF(pandora::STATUS_CODE_SUCCESS, !=, PandoraApi::ProcessEvent(m_pPandora))
 
@@ -568,6 +582,8 @@ void DDPandoraPFANewAlgorithm::finaliseSteeringParameters() {
 void DDPandoraPFANewAlgorithm::reset() const {
   if (m_pTrackCreator)
     m_pTrackCreator->Reset();
+  if (m_pDDMCParticleCreator)
+    m_pDDMCParticleCreator->Reset();
 }
 
 DDPandoraPFANewAlgorithm::Settings::Settings()

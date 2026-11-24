@@ -28,7 +28,7 @@
 
 #include <edm4hep/CalorimeterHitCollection.h>
 #include <edm4hep/ClusterCollection.h>
-#include <edm4hep/TrackerHitSimTrackerHitLinkCollection.h>
+#include <edm4hep/TrackMCParticleLinkCollection.h>
 #include <edm4hep/VertexCollection.h>
 
 #include <Gaudi/Property.h>
@@ -59,7 +59,7 @@ struct DDPandoraPFANewAlgorithm final
           const std::vector<const edm4hep::VertexCollection*>&, const std::vector<const edm4hep::VertexCollection*>&,
           const std::vector<const edm4hep::VertexCollection*>&, const std::vector<const edm4hep::VertexCollection*>&,
           const std::vector<const edm4hep::TrackCollection*>&,
-          const std::vector<const edm4hep::TrackerHitSimTrackerHitLinkCollection*>&,
+          const std::vector<const edm4hep::TrackMCParticleLinkCollection*>&,
           const std::vector<const edm4hep::CalorimeterHitCollection*>&,
           const std::vector<const edm4hep::CalorimeterHitCollection*>&,
           const std::vector<const edm4hep::CalorimeterHitCollection*>&,
@@ -117,14 +117,14 @@ public:
    *  @param  prongCollections the Vertex collections of prongs
    *  @param  splitCollections the Vertex collections of splits
    *  @param  v0Collections the Vertex collections of V0s
-   *  @param  trackerHitLinkCollections the associations between trackerHits and simTrackerHits
    *  @param  trackCollections collections of tracks
+   *  @param  trackLinkCollections the associations between Tracks and MCParticles
    *  @param  eCalCollections  CalorimeterHit Collection for the ECal
    *  @param  hCalCollections  CalorimeterHit Collection for the HCal
    *  @param  mCalCollections  CalorimeterHit Collection for the Muon Calo
    *  @param  lCalCollections  CalorimeterHit Collection for the LCal
    *  @param  lhCalCollections CalorimeterHit Collection for the HLCal
-   *  @param  caloLinkCollections the associations between CalorimeterHits and MCParticles
+   *  @param  caloLinkCollections the associations between CalorimeterHits and SimCalorimeterHits
    *
    *  @return tuple of reconstructed: (Clusters, RecoParticles, Verticies)
    *
@@ -136,7 +136,7 @@ public:
              const std::vector<const edm4hep::VertexCollection*>& splitCollections,
              const std::vector<const edm4hep::VertexCollection*>& v0Collections,
              const std::vector<const edm4hep::TrackCollection*>& trackCollections,
-             const std::vector<const edm4hep::TrackerHitSimTrackerHitLinkCollection*>& trackerHitLinkCollections,
+             const std::vector<const edm4hep::TrackMCParticleLinkCollection*>& trackLinkCollections,
              const std::vector<const edm4hep::CalorimeterHitCollection*>& eCalCollections,
              const std::vector<const edm4hep::CalorimeterHitCollection*>& hCalCollections,
              const std::vector<const edm4hep::CalorimeterHitCollection*>& mCalCollections,

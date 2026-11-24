@@ -24,20 +24,25 @@
 
 #include <edm4hep/CaloHitMCParticleLinkCollection.h>
 #include <edm4hep/CaloHitSimCaloHitLinkCollection.h>
+#include <edm4hep/CalorimeterHit.h>
 #include <edm4hep/MCParticle.h>
 #include <edm4hep/MCParticleCollection.h>
 #include <edm4hep/TrackMCParticleLinkCollection.h>
 
+#include <podio/ObjectID.h>
+
 #include "Gaudi/Algorithm.h"
 
+#include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 typedef std::vector<const edm4hep::MCParticleCollection*> MCPCollectionVector;
 typedef std::vector<const edm4hep::TrackMCParticleLinkCollection*> TrackMCLinkCollectionVector;
 typedef std::vector<const edm4hep::CaloHitSimCaloHitLinkCollection*> CaloHitSimCaloHitLinkCollectionVector;
 typedef std::vector<edm4hep::Track> TrackVector;
-typedef std::vector<edm4hep::CalorimeterHit> HitVector;
+typedef std::vector<const edm4hep::CalorimeterHit*> CaloHitPtrVector;
 
 class DDMCParticleCreator {
 public:
@@ -62,28 +67,55 @@ public:
    */
   DDMCParticleCreator(const Settings& settings, pandora::Pandora& pandora, const Gaudi::Algorithm* algorithm);
 
-  pandora::StatusCode CreateMCParticles(const std::vector<edm4hep::MCParticle>& mcParticleCollections) const;
+  /**
+   *  @brief  Create the pandora MCParticles and their parent-daughter relationships
+   *
+   *  @param  mcParticles the MCParticles of the event. Pandora identifies each MCParticle by its address in this
+   *          vector, so the vector must stay alive (and unmodified) until the event has been processed and Reset()
+   *          has been called.
+   */
+  pandora::StatusCode CreateMCParticles(const std::vector<edm4hep::MCParticle>& mcParticles) const;
 
   /**
    *  @brief  Create Track to MCParticle relationships
    *
-   *  @param  collectionMaps The collection map containing input data
-   *  @param  trackVector Vector of reconstructed tracks
+   *  @param  trackRelCollections the Track to MCParticle link collections
+   *  @param  trackVector the tracks whose addresses were given to pandora as parent addresses
    */
   pandora::StatusCode CreateTrackToMCParticleRelationships(const TrackMCLinkCollectionVector& trackRelCollections,
                                                            const TrackVector& trackVector) const;
 
   /**
-   *  @brief  Create CaloHit to MCParticle relationships
+   *  @brief  Create CaloHit to MCParticle relationships, weighted by the energy each MCParticle deposited in the hit
    *
-   *  @param  collectionMaps The collection map containing input data
-   *  @param  calorimeterHitVector Vector of calorimeter hits
+   *  @param  caloRelCollections the CalorimeterHit to SimCalorimeterHit link collections
+   *  @param  calorimeterHits pointers to the calorimeter hits whose addresses were given to pandora as parent addresses
    */
   pandora::StatusCode
   CreateCaloHitToMCParticleRelationships(const CaloHitSimCaloHitLinkCollectionVector& caloRelCollections,
-                                         const HitVector& calorimeterHitVector) const;
+                                         const CaloHitPtrVector& calorimeterHits) const;
+
+  /**
+   *  @brief  Forget the per-event MCParticle bookkeeping
+   */
+  void Reset() const;
 
 private:
+  /**
+   *  @brief  Build a key identifying a podio object independent of the handle used to access it
+   */
+  static std::uint64_t objectKey(const podio::ObjectID& id);
+
+  /**
+   *  @brief  Find the address that was given to pandora for this MCParticle, nullptr if it is unknown
+   */
+  const edm4hep::MCParticle* findMCParticle(const edm4hep::MCParticle& mcParticle) const;
+
+  /// Maps each MCParticle of the current event to the address that was given to pandora as its parent address.
+  /// Handles obtained through relations (daughters, hit contributions, links) are temporaries with different
+  /// addresses, so they have to be translated through this map.
+  mutable std::unordered_map<std::uint64_t, const edm4hep::MCParticle*> m_mcParticleMap;
+
   const Settings m_settings;           ///< The mc particle creator settings
   pandora::Pandora& m_pandora;         ///< Reference to the pandora object to create the mc particles
   const float m_bField;                ///< The magnetic field strength

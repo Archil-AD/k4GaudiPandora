@@ -23,16 +23,16 @@
 #include <Objects/Helix.h>
 
 #include <edm4hep/CaloHitContribution.h>
-#include <edm4hep/CaloHitMCParticleLinkCollection.h>
+#include <edm4hep/CalorimeterHit.h>
 #include <edm4hep/MCParticle.h>
 #include <edm4hep/SimCalorimeterHit.h>
-#include <edm4hep/SimTrackerHit.h>
 #include <edm4hep/Track.h>
-#include <edm4hep/TrackMCParticleLinkCollection.h>
+#include <edm4hep/TrackState.h>
 
 #include <cmath>
 #include <limits>
 #include <map>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -43,86 +43,155 @@ DDMCParticleCreator::DDMCParticleCreator(const Settings& settings, pandora::Pand
                                          const Gaudi::Algorithm* algorithm)
     : m_settings(settings), m_pandora(pandora), m_bField(getFieldFromCompact()), m_algorithm(*algorithm) {}
 
-pandora::StatusCode
-DDMCParticleCreator::CreateMCParticles(const std::vector<edm4hep::MCParticle>& mcParticleCollections) const {
+//------------------------------------------------------------------------------------------------------------------------------------------
 
-  for (const auto& mcParticle : mcParticleCollections) {
-    PandoraApi::MCParticle::Parameters mcParticleParameters;
-    mcParticleParameters.m_energy = mcParticle.getEnergy();
-    mcParticleParameters.m_particleId = mcParticle.getPDG();
-    mcParticleParameters.m_mcParticleType = pandora::MC_3D;
-    mcParticleParameters.m_pParentAddress = &mcParticle;
-    mcParticleParameters.m_momentum =
-        pandora::CartesianVector(mcParticle.getMomentum().x, mcParticle.getMomentum().y, mcParticle.getMomentum().z);
-    mcParticleParameters.m_vertex =
-        pandora::CartesianVector(mcParticle.getVertex().x, mcParticle.getVertex().y, mcParticle.getVertex().z);
-    mcParticleParameters.m_endpoint =
-        pandora::CartesianVector(mcParticle.getEndpoint().x, mcParticle.getEndpoint().y, mcParticle.getEndpoint().z);
+std::uint64_t DDMCParticleCreator::objectKey(const podio::ObjectID& id) {
+  return (static_cast<std::uint64_t>(id.collectionID) << 32) | static_cast<std::uint32_t>(id.index);
+}
 
-    PANDORA_THROW_RESULT_IF(pandora::STATUS_CODE_SUCCESS, !=,
-                            PandoraApi::MCParticle::Create(m_pandora, mcParticleParameters))
+//------------------------------------------------------------------------------------------------------------------------------------------
 
-    // Create parent-daughter relationships
-    for (const auto& daughter : mcParticle.getDaughters()) {
+const edm4hep::MCParticle* DDMCParticleCreator::findMCParticle(const edm4hep::MCParticle& mcParticle) const {
+  if (!mcParticle.isAvailable())
+    return nullptr;
+
+  const auto iter = m_mcParticleMap.find(objectKey(mcParticle.getObjectID()));
+  return (m_mcParticleMap.end() != iter) ? iter->second : nullptr;
+}
+
+//------------------------------------------------------------------------------------------------------------------------------------------
+
+void DDMCParticleCreator::Reset() const { m_mcParticleMap.clear(); }
+
+//------------------------------------------------------------------------------------------------------------------------------------------
+
+pandora::StatusCode DDMCParticleCreator::CreateMCParticles(const std::vector<edm4hep::MCParticle>& mcParticles) const {
+  m_mcParticleMap.clear();
+  m_mcParticleMap.reserve(mcParticles.size());
+
+  // First pass: register the address pandora will know each MCParticle by
+  for (const auto& mcParticle : mcParticles) {
+    m_mcParticleMap.emplace(objectKey(mcParticle.getObjectID()), &mcParticle);
+  }
+
+  for (const auto& mcParticle : mcParticles) {
+    try {
+      PandoraApi::MCParticle::Parameters mcParticleParameters;
+      mcParticleParameters.m_energy = mcParticle.getEnergy();
+      mcParticleParameters.m_particleId = mcParticle.getPDG();
+      mcParticleParameters.m_mcParticleType = pandora::MC_3D;
+      mcParticleParameters.m_pParentAddress = &mcParticle;
+      mcParticleParameters.m_momentum =
+          pandora::CartesianVector(mcParticle.getMomentum().x, mcParticle.getMomentum().y, mcParticle.getMomentum().z);
+      mcParticleParameters.m_vertex =
+          pandora::CartesianVector(mcParticle.getVertex().x, mcParticle.getVertex().y, mcParticle.getVertex().z);
+      mcParticleParameters.m_endpoint =
+          pandora::CartesianVector(mcParticle.getEndpoint().x, mcParticle.getEndpoint().y, mcParticle.getEndpoint().z);
+
+      m_algorithm.debug() << "DDMCParticleCreator: PDG = " << mcParticle.getPDG() << ", E = " << mcParticle.getEnergy()
+                          << endmsg;
+
       PANDORA_THROW_RESULT_IF(pandora::STATUS_CODE_SUCCESS, !=,
-                              PandoraApi::SetMCParentDaughterRelationship(m_pandora, &mcParticle, &daughter))
+                              PandoraApi::MCParticle::Create(m_pandora, mcParticleParameters))
+
+      // Create parent-daughter relationships. The daughter handles returned by getDaughters() are not the objects
+      // pandora knows, so translate them to the registered addresses.
+      for (const auto& daughter : mcParticle.getDaughters()) {
+        const edm4hep::MCParticle* pDaughter = this->findMCParticle(daughter);
+
+        if (nullptr == pDaughter) {
+          m_algorithm.debug() << "Daughter of MCParticle (PDG " << mcParticle.getPDG()
+                              << ") is not in the input MCParticle collections" << endmsg;
+          continue;
+        }
+
+        PANDORA_THROW_RESULT_IF(pandora::STATUS_CODE_SUCCESS, !=,
+                                PandoraApi::SetMCParentDaughterRelationship(m_pandora, &mcParticle, pDaughter))
+      }
+    } catch (const pandora::StatusCodeException& statusCodeException) {
+      m_algorithm.error() << "Failed to extract MCParticle: " << statusCodeException.ToString() << endmsg;
+    } catch (const std::exception& exception) {
+      m_algorithm.warning() << "Failed to extract MCParticle: " << exception.what() << endmsg;
     }
   }
 
   return pandora::STATUS_CODE_SUCCESS;
 }
 
+//------------------------------------------------------------------------------------------------------------------------------------------
+
 pandora::StatusCode
 DDMCParticleCreator::CreateTrackToMCParticleRelationships(const TrackMCLinkCollectionVector& trackRelCollections,
                                                           const TrackVector& trackVector) const {
-  throw std::runtime_error("DDMCParticleCreator::CreateTrackToMCParticleRelationships not implemented yet");
-  for (const auto& trackRelCollection : trackRelCollections) {
-    for (const auto& pTrack : trackVector) {
+  for (const auto* trackRelCollection : trackRelCollections) {
+    // Gather the MCParticles linked to each track, in a single pass over the link collection
+    std::unordered_map<std::uint64_t, std::vector<const edm4hep::MCParticle*>> trackToMCParticles;
+
+    for (const auto& trackMCRel : *trackRelCollection) {
+      const auto track = trackMCRel.get<edm4hep::Track>();
+      if (!track.isAvailable())
+        continue;
+
+      const edm4hep::MCParticle* pMCParticle = this->findMCParticle(trackMCRel.get<edm4hep::MCParticle>());
+      if (nullptr == pMCParticle)
+        continue;
+
+      trackToMCParticles[objectKey(track.getObjectID())].push_back(pMCParticle);
+    }
+
+    for (const auto& track : trackVector) {
       try {
+        const auto iter = trackToMCParticles.find(objectKey(track.getObjectID()));
+        if (trackToMCParticles.end() == iter)
+          continue;
+
+        const auto trackStates = track.getTrackStates();
+        if (trackStates.empty())
+          continue;
+
         // Get reconstructed momentum at dca
-        const auto& trackState = pTrack.getTrackStates(0);
+        edm4hep::TrackState trackState = trackStates[0];
+        for (const auto& state : trackStates) {
+          if (edm4hep::TrackState::AtIP == state.location) {
+            trackState = state;
+            break;
+          }
+        }
+
         const pandora::Helix helixFit(trackState.phi, trackState.D0, trackState.Z0, trackState.omega,
                                       trackState.tanLambda, m_bField);
         const float recoMomentum = helixFit.GetMomentum().GetMagnitude();
+        m_algorithm.debug() << "Momentum of track at dca: " << recoMomentum << endmsg;
 
-        // APS: I am not sure why we chose the best MCParticle per trackRelationCollection, but this was like this from
-        // the start, and we only have one track collection, so it doesn't matter...
-
-        // Use momentum magnitude to identify best MC particle
+        // Use momentum magnitude to identify best mc particle
         const edm4hep::MCParticle* pBestMCParticle = nullptr;
         float bestDeltaMomentum = std::numeric_limits<float>::max();
 
-        for (const auto&& trackMCRel : *trackRelCollection) {
-          // if the track relation does not match the track, continue
-          if (trackMCRel.get<edm4hep::Track>().id() != pTrack.id())
-            continue;
-
-          auto const& mcParticle = trackMCRel.get<edm4hep::MCParticle>();
-
-          const float trueMomentum = pandora::CartesianVector(mcParticle.getMomentum()[0], mcParticle.getMomentum()[1],
-                                                              mcParticle.getMomentum()[2])
-                                         .GetMagnitude();
+        for (const auto* pMCParticle : iter->second) {
+          const auto& momentum = pMCParticle->getMomentum();
+          const float trueMomentum = pandora::CartesianVector(momentum.x, momentum.y, momentum.z).GetMagnitude();
           const float deltaMomentum = std::fabs(recoMomentum - trueMomentum);
 
           if (deltaMomentum < bestDeltaMomentum) {
-            pBestMCParticle = &mcParticle;
+            pBestMCParticle = pMCParticle;
             bestDeltaMomentum = deltaMomentum;
           }
         }
 
-        if (pBestMCParticle == nullptr) {
-          m_algorithm.warning() << "No suitable MC particle found for track association." << endmsg;
+        if (nullptr == pBestMCParticle) {
+          m_algorithm.debug() << "No match found" << endmsg;
           continue;
         }
 
-        PANDORA_THROW_RESULT_IF(pandora::STATUS_CODE_SUCCESS, !=,
-                                PandoraApi::SetTrackToMCParticleRelationship(m_pandora, &pTrack, pBestMCParticle))
+        m_algorithm.debug() << "Best match found: PDG = " << pBestMCParticle->getPDG() << endmsg;
 
+        PANDORA_THROW_RESULT_IF(pandora::STATUS_CODE_SUCCESS, !=,
+                                PandoraApi::SetTrackToMCParticleRelationship(m_pandora, &track, pBestMCParticle))
       } catch (const pandora::StatusCodeException& statusCodeException) {
-        m_algorithm.error() << "Failed to extract track to MC particle relationship: " << statusCodeException.ToString()
+        m_algorithm.error() << "Failed to extract track to mc particle relationship: " << statusCodeException.ToString()
                             << endmsg;
       } catch (const std::exception& exception) {
-        m_algorithm.warning() << "Exception encountered: " << exception.what() << endmsg;
+        m_algorithm.warning() << "Failed to extract track to mc particle relationship: " << exception.what() << endmsg;
       }
     }
   }
@@ -133,51 +202,66 @@ DDMCParticleCreator::CreateTrackToMCParticleRelationships(const TrackMCLinkColle
 //------------------------------------------------------------------------------------------------------------------------------------------
 
 pandora::StatusCode DDMCParticleCreator::CreateCaloHitToMCParticleRelationships(
-    const CaloHitSimCaloHitLinkCollectionVector& caloRelCollections, const HitVector& calorimeterHitVector) const {
-  throw std::runtime_error("DDMCParticleCreator::CreateCaloHitToMCParticleRelationships not implemented yet");
+    const CaloHitSimCaloHitLinkCollectionVector& caloRelCollections, const CaloHitPtrVector& calorimeterHits) const {
+  // Map each calorimeter hit to the address that was given to pandora
+  std::unordered_map<std::uint64_t, const edm4hep::CalorimeterHit*> caloHitMap;
+  caloHitMap.reserve(calorimeterHits.size());
+  for (const auto* pCaloHit : calorimeterHits) {
+    caloHitMap.emplace(objectKey(pCaloHit->getObjectID()), pCaloHit);
+  }
+
+  // Sum the energy deposited by each MCParticle in each hit, over all SimCalorimeterHits linked to that hit
   using MCParticleToEnergyWeightMap = std::map<const edm4hep::MCParticle*, float>;
-  MCParticleToEnergyWeightMap mcParticleToEnergyWeightMap;
+  std::map<const edm4hep::CalorimeterHit*, MCParticleToEnergyWeightMap> caloHitToEnergyWeightMap;
 
-  for (const auto& hitRelCollection : caloRelCollections) {
-    for (const auto& caloHit : calorimeterHitVector) {
+  for (const auto* hitRelCollection : caloRelCollections) {
+    for (const auto& caloHitLink : *hitRelCollection) {
       try {
-        for (const auto&& caloHitLink : *hitRelCollection) {
-          try {
-            mcParticleToEnergyWeightMap.clear();
+        const auto caloHit = caloHitLink.get<edm4hep::CalorimeterHit>();
+        if (!caloHit.isAvailable())
+          continue;
 
-            if (caloHitLink.get<edm4hep::CalorimeterHit>().id() != caloHit.id())
-              continue;
+        const auto hitIter = caloHitMap.find(objectKey(caloHit.getObjectID()));
+        if (caloHitMap.end() == hitIter)
+          continue;
 
-            const auto& simHit = caloHitLink.get<edm4hep::SimCalorimeterHit>();
-            for (const auto& conb : simHit.getContributions()) {
-              const auto& ipa = conb.getParticle();
-              float ien = conb.getEnergy();
+        const auto simHit = caloHitLink.get<edm4hep::SimCalorimeterHit>();
+        if (!simHit.isAvailable())
+          continue;
 
-              mcParticleToEnergyWeightMap[&ipa] += ien;
-            }
+        MCParticleToEnergyWeightMap& mcParticleToEnergyWeightMap = caloHitToEnergyWeightMap[hitIter->second];
 
-            for (const auto& mcPToE : mcParticleToEnergyWeightMap) {
-              PANDORA_THROW_RESULT_IF(
-                  pandora::STATUS_CODE_SUCCESS, !=,
-                  PandoraApi::SetCaloHitToMCParticleRelationship(m_pandora, &caloHit, mcPToE.first, mcPToE.second))
-            }
-          } catch (const pandora::StatusCodeException& statusCodeException) {
-            m_algorithm.error() << "Failed to extract calo hit to mc particle relationship: "
-                                << statusCodeException.ToString() << endmsg;
-          } catch (const std::exception& exception) {
-            m_algorithm.warning() << "Failed to extract calo hit to mc particle relationship: " << exception.what()
-                                  << endmsg;
-          }
+        for (const auto& contribution : simHit.getContributions()) {
+          const edm4hep::MCParticle* pMCParticle = this->findMCParticle(contribution.getParticle());
+          if (nullptr == pMCParticle)
+            continue;
+
+          mcParticleToEnergyWeightMap[pMCParticle] += contribution.getEnergy();
         }
       } catch (const std::exception& exception) {
-        m_algorithm.debug() << "Failed to extract calo hit to mc particle relationships collection: "
-                            << exception.what() << endmsg;
+        m_algorithm.warning() << "Failed to extract calo hit to mc particle relationship: " << exception.what()
+                              << endmsg;
+      }
+    }
+  }
+
+  for (const auto& [pCaloHit, mcParticleToEnergyWeightMap] : caloHitToEnergyWeightMap) {
+    for (const auto& [pMCParticle, energyWeight] : mcParticleToEnergyWeightMap) {
+      try {
+        PANDORA_THROW_RESULT_IF(
+            pandora::STATUS_CODE_SUCCESS, !=,
+            PandoraApi::SetCaloHitToMCParticleRelationship(m_pandora, pCaloHit, pMCParticle, energyWeight))
+      } catch (const pandora::StatusCodeException& statusCodeException) {
+        m_algorithm.error() << "Failed to extract calo hit to mc particle relationship: "
+                            << statusCodeException.ToString() << endmsg;
       }
     }
   }
 
   return pandora::STATUS_CODE_SUCCESS;
 }
+
+//------------------------------------------------------------------------------------------------------------------------------------------
 
 DDMCParticleCreator::Settings::Settings()
     : m_mcParticleCollections(StringVector()), m_caloHitRelationCollections(StringVector()),
