@@ -463,7 +463,11 @@ float DDTrackCreatorBase::CalculateTrackTimeAtCalorimeter(const edm4hep::Track& 
 
   // Look the state up by location, as everywhere else in this class.
   auto const ts = getEDM4hepTrackState(track, edm4hep::TrackState::AtIP);
-  const pandora::Helix helix(ts.phi, ts.D0, ts.Z0, ts.omega, ts.tanLambda, m_settings.m_bField);
+  // Use the same field as GetTrackStates() uses for m_momentumAtDca from this state (local DD4hep field at the
+  // AtIP reference point when UseDD4hepField is set, the constant field otherwise), so that the helix momentum and the
+  // particle energy used to convert generic time into ns are consistent.
+  const pandora::Helix helix(ts.phi, ts.D0, ts.Z0, ts.omega, ts.tanLambda,
+                             this->GetBFieldForTrackState(ts.referencePoint));
   const pandora::CartesianVector& referencePoint(helix.GetReferencePoint());
 
   // First project to endcap
