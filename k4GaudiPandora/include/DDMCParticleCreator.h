@@ -27,6 +27,7 @@
 #include <edm4hep/CalorimeterHit.h>
 #include <edm4hep/MCParticle.h>
 #include <edm4hep/MCParticleCollection.h>
+#include <edm4hep/Track.h>
 #include <edm4hep/TrackMCParticleLinkCollection.h>
 
 #include <podio/ObjectID.h>
@@ -102,11 +103,6 @@ public:
 
 private:
   /**
-   *  @brief  Build a key identifying a podio object independent of the handle used to access it
-   */
-  static std::uint64_t objectKey(const podio::ObjectID& id);
-
-  /**
    *  @brief  Find the address that was given to pandora for this MCParticle, nullptr if it is unknown
    */
   const edm4hep::MCParticle* findMCParticle(const edm4hep::MCParticle& mcParticle) const;
@@ -114,7 +110,9 @@ private:
   /// Maps each MCParticle of the current event to the address that was given to pandora as its parent address.
   /// Handles obtained through relations (daughters, hit contributions, links) are temporaries with different
   /// addresses, so they have to be translated through this map.
-  mutable std::unordered_map<std::uint64_t, const edm4hep::MCParticle*> m_mcParticleMap;
+  // Keyed by the podio handle (object identity). ObjectIDs cannot be used: collections created earlier in the
+  // same event have no collection ID assigned yet (0xFFFFFFFF), so keys from different collections collide.
+  mutable std::unordered_map<edm4hep::MCParticle, const edm4hep::MCParticle*> m_mcParticleMap;
 
   const Settings m_settings;           ///< The mc particle creator settings
   pandora::Pandora& m_pandora;         ///< Reference to the pandora object to create the mc particles

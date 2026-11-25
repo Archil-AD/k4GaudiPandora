@@ -45,17 +45,11 @@ DDMCParticleCreator::DDMCParticleCreator(const Settings& settings, pandora::Pand
 
 //------------------------------------------------------------------------------------------------------------------------------------------
 
-std::uint64_t DDMCParticleCreator::objectKey(const podio::ObjectID& id) {
-  return (static_cast<std::uint64_t>(id.collectionID) << 32) | static_cast<std::uint32_t>(id.index);
-}
-
-//------------------------------------------------------------------------------------------------------------------------------------------
-
 const edm4hep::MCParticle* DDMCParticleCreator::findMCParticle(const edm4hep::MCParticle& mcParticle) const {
   if (!mcParticle.isAvailable())
     return nullptr;
 
-  const auto iter = m_mcParticleMap.find(objectKey(mcParticle.getObjectID()));
+  const auto iter = m_mcParticleMap.find(mcParticle);
   return (m_mcParticleMap.end() != iter) ? iter->second : nullptr;
 }
 
@@ -71,7 +65,7 @@ pandora::StatusCode DDMCParticleCreator::CreateMCParticles(const std::vector<edm
 
   // First pass: register the address pandora will know each MCParticle by
   for (const auto& mcParticle : mcParticles) {
-    m_mcParticleMap.emplace(objectKey(mcParticle.getObjectID()), &mcParticle);
+    m_mcParticleMap.emplace(mcParticle, &mcParticle);
   }
 
   for (const auto& mcParticle : mcParticles) {
@@ -125,7 +119,7 @@ DDMCParticleCreator::CreateTrackToMCParticleRelationships(const TrackMCLinkColle
                                                           const TrackVector& trackVector) const {
   for (const auto* trackRelCollection : trackRelCollections) {
     // Gather the MCParticles linked to each track, in a single pass over the link collection
-    std::unordered_map<std::uint64_t, std::vector<const edm4hep::MCParticle*>> trackToMCParticles;
+    std::unordered_map<edm4hep::Track, std::vector<const edm4hep::MCParticle*>> trackToMCParticles;
 
     for (const auto& trackMCRel : *trackRelCollection) {
       const auto track = trackMCRel.get<edm4hep::Track>();
@@ -136,12 +130,12 @@ DDMCParticleCreator::CreateTrackToMCParticleRelationships(const TrackMCLinkColle
       if (nullptr == pMCParticle)
         continue;
 
-      trackToMCParticles[objectKey(track.getObjectID())].push_back(pMCParticle);
+      trackToMCParticles[track].push_back(pMCParticle);
     }
 
     for (const auto& track : trackVector) {
       try {
-        const auto iter = trackToMCParticles.find(objectKey(track.getObjectID()));
+        const auto iter = trackToMCParticles.find(track);
         if (trackToMCParticles.end() == iter)
           continue;
 
@@ -204,10 +198,11 @@ DDMCParticleCreator::CreateTrackToMCParticleRelationships(const TrackMCLinkColle
 pandora::StatusCode DDMCParticleCreator::CreateCaloHitToMCParticleRelationships(
     const CaloHitSimCaloHitLinkCollectionVector& caloRelCollections, const CaloHitPtrVector& calorimeterHits) const {
   // Map each calorimeter hit to the address that was given to pandora
-  std::unordered_map<std::uint64_t, const edm4hep::CalorimeterHit*> caloHitMap;
+  // Keyed by object identity, not ObjectID: see m_mcParticleMap in the header
+  std::unordered_map<edm4hep::CalorimeterHit, const edm4hep::CalorimeterHit*> caloHitMap;
   caloHitMap.reserve(calorimeterHits.size());
   for (const auto* pCaloHit : calorimeterHits) {
-    caloHitMap.emplace(objectKey(pCaloHit->getObjectID()), pCaloHit);
+    caloHitMap.emplace(*pCaloHit, pCaloHit);
   }
 
   // Sum the energy deposited by each MCParticle in each hit, over all SimCalorimeterHits linked to that hit
@@ -221,7 +216,7 @@ pandora::StatusCode DDMCParticleCreator::CreateCaloHitToMCParticleRelationships(
         if (!caloHit.isAvailable())
           continue;
 
-        const auto hitIter = caloHitMap.find(objectKey(caloHit.getObjectID()));
+        const auto hitIter = caloHitMap.find(caloHit);
         if (caloHitMap.end() == hitIter)
           continue;
 
