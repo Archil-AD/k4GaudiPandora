@@ -78,6 +78,24 @@ DDCaloHitCreatorALLEGRO::DDCaloHitCreatorALLEGRO(const Settings& settings, pando
     }
   }
 
+  // ECAL endcap segmentation (optional): gives the per-cell sizes of the turbine cells
+  const std::vector<dd4hep::DetElement>& eCalEndcapDetector =
+      dd4hep::DetectorSelector(mainDetector)
+          .detectors((dd4hep::DetType::CALORIMETER | dd4hep::DetType::ELECTROMAGNETIC | dd4hep::DetType::ENDCAP),
+                     (dd4hep::DetType::AUXILIARY | dd4hep::DetType::FORWARD));
+  if (!eCalEndcapDetector.empty()) {
+    auto eCalEndcapSensDet = mainDetector.sensitiveDetector(eCalEndcapDetector.at(0).name());
+    if (eCalEndcapSensDet.isValid() && eCalEndcapSensDet.readout().isValid()) {
+      dd4hep::DDSegmentation::Segmentation* aSegmentation = eCalEndcapSensDet.readout().segmentation().segmentation();
+      if (aSegmentation) {
+        m_algorithm.debug() << "ALLEGRO DDCaloHitCreator: ECAL endcap segmentation type : " << aSegmentation->type()
+                            << endmsg;
+        m_ecalEndcapSegmentation = std::shared_ptr<dd4hep::DDSegmentation::Segmentation>(
+            aSegmentation, [](dd4hep::DDSegmentation::Segmentation*) {});
+      }
+    }
+  }
+
   // make sure that we have got readout segmentation objects
   if (!m_hcalBarrelSegmentation || !m_hcalEndcapSegmentation) {
     m_algorithm.error() << "ALLEGRO DDCaloHitCreator: Unable to get segmentation objects." << endmsg;
@@ -138,14 +156,31 @@ void DDCaloHitCreatorALLEGRO::getEndCapCaloHitProperties(
     caloHitParameters.m_cellSize0 = cellSize[0] / dd4hep::mm;
     caloHitParameters.m_cellSize1 = cellSize[1] / dd4hep::mm;
   } else {
-    edm4hep::Vector3f position = hit.getPosition();
-    double deltaTheta = layers[physicalLayer].cellSize0;
-    double r = std::sqrt(position.x * position.x + position.y * position.y + position.z * position.z);
-    double theta = std::acos(position.z / r);
-    caloHitParameters.m_cellSize0 = this->convertDeltaThetaToDeltaEta(deltaTheta, theta);
-    // NOTE: need to multiply the cellSize1 by sin(theta) because of known issue in the PandoraSDK implementation of
-    // POINTING cells: https://github.com/PandoraPFA/PandoraSDK/issues/22
-    caloHitParameters.m_cellSize1 = layers[physicalLayer].cellSize1 * std::sin(theta);
+    // AD: the ECAL endcap (turbine) cells are not projective: they have a fixed size in rho per wheel and one
+    // module in phi, so they are RECTANGULAR cells, as in the HCAL, instead of the POINTING geometry set for all
+    // ECAL hits in getCommonCaloHitProperties. The sizes are taken per cell from the segmentation, as for the HCAL
+    // endcap; if it does not provide them, the LayeredCalorimeterData sizes (ECalEndcap_Turbine_o1_v03: lengths,
+    // area-weighted over the wheels) are used instead.
+    caloHitParameters.m_cellGeometry = pandora::RECTANGULAR;
+    bool haveCellSizes = false;
+    if (m_ecalEndcapSegmentation && m_ecalEndcapHasCellDimensions) {
+      try {
+        const std::vector<double> cellSize = m_ecalEndcapSegmentation->cellDimensions(hit.getCellID());
+        if (cellSize.size() >= 2) {
+          caloHitParameters.m_cellSize0 = cellSize[0] / dd4hep::mm;
+          caloHitParameters.m_cellSize1 = cellSize[1] / dd4hep::mm;
+          haveCellSizes = true;
+        }
+      } catch (const std::exception& exception) {
+        m_ecalEndcapHasCellDimensions = false;
+        m_algorithm.warning() << "ALLEGRO DDCaloHitCreator: ECAL endcap segmentation provides no cellDimensions ("
+                              << exception.what() << "), using the layer cell sizes instead" << endmsg;
+      }
+    }
+    if (!haveCellSizes) {
+      caloHitParameters.m_cellSize0 = layers[physicalLayer].cellSize0 / dd4hep::mm;
+      caloHitParameters.m_cellSize1 = layers[physicalLayer].cellSize1 / dd4hep::mm;
+    }
   }
 
   m_algorithm.debug() << "  Hit cellSize0: " << caloHitParameters.m_cellSize0.Get() << endmsg;

@@ -30,6 +30,8 @@
 #include "DD4hep/DetType.h"
 #include "DDRec/DetectorData.h"
 
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
 // Forward declarations. See DDPandoraPFANewProcessor.cc
@@ -99,6 +101,27 @@ void DDGeometryCreatorALLEGRO::SetMandatorySubDetectorParameters(SubDetectorType
           getExtension((dd4hep::DetType::CALORIMETER | dd4hep::DetType::MUON | dd4hep::DetType::ENDCAP),
                        (dd4hep::DetType::AUXILIARY | dd4hep::DetType::FORWARD))),
       "MuonEndCap", pandora::MUON_ENDCAP, muonEndCapParameters);
+
+  // LCPseudoLayerPlugin merges the ECAL, HCAL and muon endcap layers into a single list ordered in |z|. In ALLEGRO
+  // the first two HCAL endcap sections sit at large radius beside the ECAL endcap, at the same |z|, so their
+  // layers would interleave with the ECAL endcap layers and give the ECAL endcap non-contiguous pseudo-layers.
+  // Hits in those sections are assigned pseudo-layers by radius anyway (|z| below the ECAL endcap inner face, or
+  // the radial index wins in the barrel/endcap overlap). So, when the ECAL endcap provides layers, only the HCAL
+  // endcap layers behind the ECAL endcap are given to Pandora. The hit creator still reads the full
+  // LayeredCalorimeterData, so the per-hit cell properties are unchanged.
+  if (!eCalEndCapParameters.m_layerParametersVector.empty()) {
+    const float eCalEndCapOuterZ = std::fabs(eCalEndCapParameters.m_outerZCoordinate.Get());
+    auto& hCalEndCapLayers = hCalEndCapParameters.m_layerParametersVector;
+    const size_t nAllLayers = hCalEndCapLayers.size();
+    hCalEndCapLayers.erase(std::remove_if(hCalEndCapLayers.begin(), hCalEndCapLayers.end(),
+                                          [eCalEndCapOuterZ](const PandoraApi::Geometry::LayerParameters& layer) {
+                                            return layer.m_closestDistanceToIp.Get() < eCalEndCapOuterZ;
+                                          }),
+                           hCalEndCapLayers.end());
+    hCalEndCapParameters.m_nLayers = hCalEndCapLayers.size();
+    m_algorithm.info() << "HCalEndCap: giving Pandora the " << hCalEndCapLayers.size() << " of " << nAllLayers
+                       << " layers behind the ECalEndCap (|z| > " << eCalEndCapOuterZ << " mm)" << endmsg;
+  }
 
   subDetectorTypeMap[pandora::ECAL_BARREL] = eCalBarrelParameters;
   subDetectorTypeMap[pandora::ECAL_ENDCAP] = eCalEndCapParameters;

@@ -112,5 +112,9 @@ private:
 
   std::shared_ptr<dd4hep::DDSegmentation::Segmentation> m_hcalBarrelSegmentation = {};
   std::shared_ptr<dd4hep::DDSegmentation::Segmentation> m_hcalEndcapSegmentation = {};
+  /// ECAL endcap segmentation; null if there is no ECAL endcap. Used for the per-cell sizes if it implements
+  /// cellDimensions, otherwise the LayeredCalorimeterData cell sizes are used.
+  std::shared_ptr<dd4hep::DDSegmentation::Segmentation> m_ecalEndcapSegmentation = {};
+  mutable bool m_ecalEndcapHasCellDimensions = true;
 };
 #endif

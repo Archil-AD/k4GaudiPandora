@@ -121,8 +121,7 @@ pandora::StatusCode DDCaloHitCreator::createECalCaloHits(const std::vector<Colle
                      (dd4hep::DetType::AUXILIARY | dd4hep::DetType::FORWARD))
             ->layers;
 
-    // FIXME: AD: currently in ALLEGRO we do not have endcap layers, so this check is disabled for ALLEGRO
-    if (m_settings.m_detectorName != "ALLEGRO" && (barrelLayers.empty() || endcapLayers.empty())) {
+    if ( barrelLayers.empty() || endcapLayers.empty() ) {
       m_algorithm.error() << "Layer information missing for ECAL!" << endmsg;
       return pandora::STATUS_CODE_FAILURE;
     }
@@ -177,6 +176,10 @@ pandora::StatusCode DDCaloHitCreator::createECalCaloHits(const std::vector<Colle
                                            m_settings.m_eCalBarrelNormalVector, absorberCorrection);
           caloHitParameters.m_hadronicEnergy = eCalToHadGeVBarrel * hit.getEnergy();
         } else {
+          // ALLEGRO ECAL endcap (turbine): the blades are inclined, so the cellID "layer" field is not a longitudinal
+          // index. Its LayeredCalorimeterData layers are the readout bins in |z|, so the "z" field is the layer index.
+          if (m_settings.m_detectorName == "ALLEGRO")
+            caloHitParameters.m_layer = bitFieldCoder.get(hit.getCellID(), "z");
           this->getEndCapCaloHitProperties(hit, endcapLayers, caloHitParameters, absorberCorrection);
           caloHitParameters.m_hadronicEnergy = eCalToHadGeVEndCap * hit.getEnergy();
         }

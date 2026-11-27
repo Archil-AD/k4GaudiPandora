@@ -18,6 +18,8 @@
  */
 
 #include "DDPandoraPFANewAlgorithm.h"
+#include "PfoMonitoringAlgorithm.h"
+#include "PandoraEnergyCorrectionBDT/BDTEnergyCorrection.h"
 
 #include "DDCaloHitCreator.h"
 #include "DDGeometryCreator.h"
@@ -366,6 +368,8 @@ const pandora::Pandora* DDPandoraPFANewAlgorithm::GetPandora() const {
 pandora::StatusCode DDPandoraPFANewAlgorithm::registerUserComponents() const {
   PANDORA_RETURN_RESULT_IF(pandora::STATUS_CODE_SUCCESS, !=, LCContent::RegisterAlgorithms(m_pPandora))
   PANDORA_RETURN_RESULT_IF(pandora::STATUS_CODE_SUCCESS, !=, LCContent::RegisterBasicPlugins(m_pPandora))
+  // Register user PfoMonitoring algorithm
+  PANDORA_RETURN_RESULT_IF(pandora::STATUS_CODE_SUCCESS, !=, lc_content::RegisterPfoMonitoringAlgorithm(m_pPandora));
 
   if (m_settings.m_useDD4hepField) {
     dd4hep::Detector& mainDetector = dd4hep::Detector::getInstance();
@@ -389,6 +393,15 @@ pandora::StatusCode DDPandoraPFANewAlgorithm::registerUserComponents() const {
                            LCContent::RegisterNonLinearityEnergyCorrection(
                                m_pPandora, "NonLinearity", pandora::HADRONIC, m_settings.m_inputEnergyCorrectionPoints,
                                m_settings.m_outputEnergyCorrectionPoints))
+
+  // BDT/ONNX energy corrections (PandoraEnergyCorrectionBDT). Registration has no cost until the
+  // Pandora XML lists them in <HadronicEnergyCorrectionPlugins> / <ElectromagneticEnergyCorrectionPlugins>.
+  PANDORA_RETURN_RESULT_IF(pandora::STATUS_CODE_SUCCESS, !=,
+                           bdt_energy_correction::RegisterBDTEnergyCorrection(m_pPandora, "BDTHadronicCorrection",
+                                                                              pandora::HADRONIC))
+  PANDORA_RETURN_RESULT_IF(pandora::STATUS_CODE_SUCCESS, !=,
+                           bdt_energy_correction::RegisterBDTEnergyCorrection(m_pPandora, "BDTEMCorrection",
+                                                                              pandora::ELECTROMAGNETIC))
 
   lc_content::LCSoftwareCompensationParameters softwareCompensationParameters;
   softwareCompensationParameters.m_softCompParameters = m_settings.m_softCompParameters;

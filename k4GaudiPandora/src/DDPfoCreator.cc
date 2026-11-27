@@ -46,6 +46,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 DDPfoCreator::DDPfoCreator(const Settings& settings, pandora::Pandora& pandora, const Gaudi::Algorithm* algorithm)
     : m_settings(settings), m_pandora(pandora), m_algorithm(*algorithm) {}
@@ -64,14 +65,36 @@ DDPfoCreator::CreateParticleFlowObjects(edm4hep::ClusterCollection& pClusterColl
 
   // Create lcio "reconstructed particles" from the pandora "particle flow objects"
   for (const pandora::ParticleFlowObject* const pPandoraPfo : *pPandoraPfoList) {
-    auto reconstructedParticle = pReconstructedParticleCollection.create();
-
     const bool hasTrack = !pPandoraPfo->GetTrackList().empty();
+
+    // Clusters with no (corrected) energy cannot be written (setClusterEnergyAndError would throw and abort the
+    // whole event). Pandora's standard PfoCreation never makes them, but cheating algorithms such as
+    // PerfectParticleFlow can, e.g. a single near-empty cell. Drop such clusters; drop the PFO only if it is
+    // neutral and nothing is left. Checked before anything is added to the output collections.
+    const bool isEmShower((pandora::PHOTON == pPandoraPfo->GetParticleId()) ||
+                          (pandora::E_MINUS == std::abs(pPandoraPfo->GetParticleId())));
+    pandora::ClusterList clusterList;
+    for (const auto* pPandoraCluster : pPandoraPfo->GetClusterList()) {
+      const float correctedEnergy(isEmShower ? pPandoraCluster->GetCorrectedElectromagneticEnergy(m_pandora)
+                                             : pPandoraCluster->GetCorrectedHadronicEnergy(m_pandora));
+      if (correctedEnergy < std::numeric_limits<float>::epsilon()) {
+        m_algorithm.warning() << "DDPfoCreator: dropping cluster with corrected energy " << correctedEnergy
+                              << " from pfo with PDG " << pPandoraPfo->GetParticleId() << endmsg;
+        continue;
+      }
+      clusterList.push_back(pPandoraCluster);
+    }
+    if (!hasTrack && clusterList.empty()) {
+      m_algorithm.warning() << "DDPfoCreator: dropping neutral pfo with PDG " << pPandoraPfo->GetParticleId()
+                            << " and no cluster energy" << endmsg;
+      continue;
+    }
+
+    auto reconstructedParticle = pReconstructedParticleCollection.create();
 
     float clustersTotalEnergy = 0.f;
     pandora::CartesianVector referencePoint{0.f, 0.f, 0.f}, clustersWeightedPosition{0.f, 0.f, 0.f};
 
-    const pandora::ClusterList& clusterList(pPandoraPfo->GetClusterList());
     for (const auto* pPandoraCluster : clusterList) {
       pandora::CaloHitList pandoraCaloHitList;
       pPandoraCluster->GetOrderedCaloHitList().FillCaloHitList(pandoraCaloHitList);

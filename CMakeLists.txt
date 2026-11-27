@@ -40,6 +40,18 @@ find_package(LCContent REQUIRED)
 find_package(Gaudi)
 find_package(k4Reco)
 find_package(k4geo)
+FIND_PACKAGE(PfoMonitoring REQUIRED)
+message("Found PfoMonitoring: ${PfoMonitoring_INCLUDE_DIRS}")
+FIND_PACKAGE(PandoraEnergyCorrectionBDT REQUIRED)
+message("Found PandoraEnergyCorrectionBDT: ${PandoraEnergyCorrectionBDT_INCLUDE_DIRS}")
+
+FOREACH( pkg PfoMonitoring PandoraEnergyCorrectionBDT )
+    IF( ${pkg}_FOUND )
+        INCLUDE_DIRECTORIES( SYSTEM ${${pkg}_INCLUDE_DIRS} )
+        LINK_LIBRARIES( ${${pkg}_LIBRARIES} )
+        ADD_DEFINITIONS ( ${${pkg}_DEFINITIONS} )
+    ENDIF()
+ENDFOREACH()
 
 #---------------------------------------------------------------
 option(K4GAUDIPANDORA_USE_DDKALTEST
