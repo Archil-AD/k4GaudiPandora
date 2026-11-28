@@ -155,7 +155,7 @@ void DDCaloHitCreatorALLEGRO::getEndCapCaloHitProperties(
     std::vector<double> cellSize = m_hcalEndcapSegmentation->cellDimensions(hit.getCellID());
     caloHitParameters.m_cellSize0 = cellSize[0] / dd4hep::mm;
     caloHitParameters.m_cellSize1 = cellSize[1] / dd4hep::mm;
-  } else {
+  } else if (caloHitParameters.m_hitType.Get() == pandora::ECAL) {
     // AD: the ECAL endcap (turbine) cells are not projective: they have a fixed size in rho per wheel and one
     // module in phi, so they are RECTANGULAR cells, as in the HCAL, instead of the POINTING geometry set for all
     // ECAL hits in getCommonCaloHitProperties. The sizes are taken per cell from the segmentation, as for the HCAL
@@ -181,6 +181,18 @@ void DDCaloHitCreatorALLEGRO::getEndCapCaloHitProperties(
       caloHitParameters.m_cellSize0 = layers[physicalLayer].cellSize0 / dd4hep::mm;
       caloHitParameters.m_cellSize1 = layers[physicalLayer].cellSize1 / dd4hep::mm;
     }
+  } else {
+    // AD: other hit types, i.e. muon-tagger hits that createMuonCaloHits sends here because |z| is beyond the muon
+    // barrel extent.
+    // NOTE: theta-phi POINTING geometry is assumed.
+    edm4hep::Vector3f position = hit.getPosition();
+    double deltaTheta = layers[physicalLayer].cellSize0;
+    double r = std::sqrt(position.x * position.x + position.y * position.y + position.z * position.z);
+    double theta = std::acos(position.z / r);
+    caloHitParameters.m_cellSize0 = this->convertDeltaThetaToDeltaEta(deltaTheta, theta);
+    // NOTE: need to multiply the cellSize1 by sin(theta) because of known issue in the PandoraSDK implementation of
+    // POINTING cells: https://github.com/PandoraPFA/PandoraSDK/issues/22
+    caloHitParameters.m_cellSize1 = layers[physicalLayer].cellSize1 * std::sin(theta);
   }
 
   m_algorithm.debug() << "  Hit cellSize0: " << caloHitParameters.m_cellSize0.Get() << endmsg;
@@ -198,6 +210,13 @@ void DDCaloHitCreatorALLEGRO::getEndCapCaloHitProperties(
     nRadLengths += layers[physicalLayer - 1].outer_nRadiationLengths;
     nIntLengths += layers[physicalLayer - 1].outer_nInteractionLengths;
   }
+
+  // AD: the thickness above is the distance between the centres of this and the previous pseudo-layer (the Marlin
+  // convention), which is right for the cumulative X0/lambda depth but not for the cell volume used by
+  // LCSoftwareCompensation (energy density). The HCAL endcap pseudo-layers group 3-25 rows along z (54-450 mm), so
+  // the two differ by up to 25%. Use the cell's own z extent (HCalThreePartsEndcap_o1_v02: inner = outer = dzCell / 2).
+  if (caloHitParameters.m_hitType.Get() == pandora::HCAL)
+    thickness = (layers[physicalLayer].inner_thickness + layers[physicalLayer].outer_thickness) / dd4hep::mm;
 
   caloHitParameters.m_cellThickness = thickness;
   caloHitParameters.m_nCellRadiationLengths = nRadLengths;
@@ -267,6 +286,13 @@ void DDCaloHitCreatorALLEGRO::getBarrelCaloHitProperties(
     nIntLengths += layers[physicalLayer - 1].outer_nInteractionLengths;
   }
 
+  // AD: the thickness above is the distance between the centres of this and the previous layer (the Marlin
+  // convention), which is right for the cumulative X0/lambda depth but not for the cell volume used by
+  // LCSoftwareCompensation (energy density). The HCAL barrel layers are 4 x 50, 6 x 100 and 3 x 200 mm deep, so
+  // layers 4 and 10 got 75 and 150 mm. Use the layer's own radial depth (HCalTileBarrel_o1_v02: inner = outer = dR / 2).
+  if (caloHitParameters.m_hitType.Get() == pandora::HCAL)
+    thickness = (layers[physicalLayer].inner_thickness + layers[physicalLayer].outer_thickness) / dd4hep::mm;
+
   caloHitParameters.m_cellThickness = thickness;
   caloHitParameters.m_nCellRadiationLengths = nRadLengths;
   caloHitParameters.m_nCellInteractionLengths = nIntLengths;
@@ -281,7 +307,7 @@ void DDCaloHitCreatorALLEGRO::getBarrelCaloHitProperties(
   }
 
   const auto position(hit.getPosition());
-  const float phi = std::atan2(position.y, position.y);
+  const float phi = std::atan2(position.y, position.x);
   caloHitParameters.m_cellNormalVector = pandora::CartesianVector(std::cos(phi), std::sin(phi), 0);
 
   m_algorithm.debug() << "ALLEGRO getBarrelCaloHitProperties: physLayer: " << physicalLayer
